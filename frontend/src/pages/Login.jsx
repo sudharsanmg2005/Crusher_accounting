@@ -3,6 +3,21 @@ import { useNavigate } from 'react-router-dom';
 import api from '../api';
 import { useAuth } from '../AuthContext';
 
+const getLoginErrorMessage = (err) => {
+  const serverMessage = err?.response?.data?.message;
+  if (serverMessage) return serverMessage;
+  if (err?.code === 'ECONNABORTED') {
+    return 'Server is taking too long to respond (it may be waking up). Please try again.';
+  }
+  if (!err?.response) {
+    return 'Cannot reach the server. Please check your internet connection or ensure the backend is running.';
+  }
+  if (err.response.status >= 502 && err.response.status <= 504) {
+    return 'Server is starting up. Please wait a few seconds and try again.';
+  }
+  return 'Login failed';
+};
+
 const Login = () => {
   const navigate = useNavigate();
   const { login, user } = useAuth();
@@ -13,11 +28,17 @@ const Login = () => {
     }
   }, [user, navigate]);
 
+  useEffect(() => {
+    // Pre-warm the API server while the user enters credentials
+    api.get('/health').catch(() => {});
+  }, []);
+
   const [form, setForm] = useState({ username: '', password: '' });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const onChange = (e) => {
+    if (error) setError('');
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
@@ -27,10 +48,13 @@ const Login = () => {
     setError('');
 
     try {
-      await login(form);
+      await login({
+        username: form.username.trim(),
+        password: form.password
+      });
       // Navigation is handled by the useEffect hook when the user state updates
     } catch (err) {
-      setError(err?.response?.data?.message || 'Login failed');
+      setError(getLoginErrorMessage(err));
       setSubmitting(false);
     }
   };
@@ -48,6 +72,10 @@ const Login = () => {
               type="text"
               name="username"
               required
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={form.username}
               onChange={onChange}
               className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"
@@ -61,6 +89,7 @@ const Login = () => {
               type="password"
               name="password"
               required
+              autoComplete="current-password"
               value={form.password}
               onChange={onChange}
               className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition"

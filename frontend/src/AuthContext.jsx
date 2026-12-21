@@ -1,114 +1,223 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import api from './api';
 
 const AuthContext = createContext(null);
 
-export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(() => {
+const IDLE_TIME_MS = 60 * 60 * 1000; // 60 minutes (1 hour)
+const ACTIVITY_WRITE_THROTTLE_MS = 15 * 1000;
+
+const parseSavedUser = () => {
+  try {
+    const savedUser = localStorage.getItem('user');
+    if (!savedUser) return null;
+    const parsed = JSON.parse(savedUser);
+    return parsed && typeof parsed === 'object' && (parsed.id || parsed.username) ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const clearStoredAuth = () => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  localStorage.removeItem('lastActivity');
+};
+
+const isTransientError = (err) => {
+  if (!err) return false;
+  if (!err.response) return true; // Network error / CORS glitch / timeout
+  const status = err.response.status;
+  return status === 502 || status === 503 || status === 504;
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const requestWithRetry = async (fn, retries = 1, delayMs = 1500) => {
+  let lastError;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const savedUser = localStorage.getItem('user');
-      return savedUser ? JSON.parse(savedUser) : null;
-    } catch {
-      return null;
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt < retries && isTransientError(err)) {
+        await sleep(delayMs);
+        continue;
+      }
+      throw err;
     }
-  });
+  }
+  throw lastError;
+};
+
+export const AuthProvider = ({ children }) => {
+  const [user, setUser] = useState(parseSavedUser);
+  const authVersionRef = useRef(0);
 
   const [loading, setLoading] = useState(() => {
     const hasToken = !!localStorage.getItem('token');
-    const hasUser = !!localStorage.getItem('user');
-    return !(hasToken && hasUser);
+    const savedUser = parseSavedUser();
+    return hasToken && !savedUser;
   });
 
   useEffect(() => {
+    let active = true;
+
     const bootstrap = async () => {
       const token = localStorage.getItem('token');
       if (!token) {
-        setLoading(false);
+        if (active) setLoading(false);
         return;
       }
 
+      const lastRaw = localStorage.getItem('lastActivity');
+      const lastTs = lastRaw ? Number(lastRaw) : NaN;
+      if (Number.isFinite(lastTs) && lastTs > 0 && Date.now() - lastTs > IDLE_TIME_MS) {
+        authVersionRef.current += 1;
+        clearStoredAuth();
+        if (active) {
+          setUser(null);
+          setLoading(false);
+        }
+        return;
+      }
+
+      const version = authVersionRef.current;
+
       try {
-        const res = await api.get('/auth/me');
-        localStorage.setItem('user', JSON.stringify(res.data));
-        setUser(res.data);
+        const res = await requestWithRetry(() => api.get('/auth/me'), 1, 1500);
+        if (!active || authVersionRef.current !== version || localStorage.getItem('token') !== token) {
+          return;
+        }
+        if (res?.data && typeof res.data === 'object') {
+          localStorage.setItem('user', JSON.stringify(res.data));
+          setUser(res.data);
+        }
       } catch (err) {
-        // Only log out if it is an authentication failure (401 Unauthorized or 403 Forbidden)
+        if (!active || authVersionRef.current !== version || localStorage.getItem('token') !== token) {
+          return;
+        }
+        // Only log out if it is an authentication failure for this exact token
         if (err.response && (err.response.status === 401 || err.response.status === 403)) {
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          localStorage.removeItem('lastActivity');
+          clearStoredAuth();
           setUser(null);
         }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
 
     bootstrap();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      active = false;
+    };
   }, []);
 
   const logout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    localStorage.removeItem('lastActivity');
+    authVersionRef.current += 1;
+    clearStoredAuth();
     setUser(null);
   };
+
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key !== 'token' && event.key !== 'user') return;
+      const token = localStorage.getItem('token');
+      if (!token) {
+        authVersionRef.current += 1;
+        setUser(null);
+      } else {
+        const savedUser = parseSavedUser();
+        if (savedUser) {
+          authVersionRef.current += 1;
+          setUser(savedUser);
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
 
     let timeoutId;
-    const idleTime = 60 * 60 * 1000; // 60 minutes (1 hour) in milliseconds
+    let lastWriteAt = 0;
 
-    const handleAutoLogout = () => {
-      logout();
-      alert('Your session has expired due to inactivity. Please log in again.');
+    const handleAutoLogout = (notify = true) => {
+      authVersionRef.current += 1;
+      clearStoredAuth();
+      setUser(null);
+      if (notify) {
+        alert('Your session has expired due to inactivity. Please log in again.');
+      }
     };
 
-    const resetTimer = () => {
-      localStorage.setItem('lastActivity', Date.now().toString());
+    const scheduleLogout = (delayMs) => {
       if (timeoutId) clearTimeout(timeoutId);
-      timeoutId = setTimeout(handleAutoLogout, idleTime);
+      const safeDelay = Math.max(0, Math.min(delayMs, IDLE_TIME_MS));
+      timeoutId = setTimeout(() => handleAutoLogout(true), safeDelay);
+    };
+
+    const resetTimer = (forceWrite = false) => {
+      const now = Date.now();
+      if (forceWrite || now - lastWriteAt >= ACTIVITY_WRITE_THROTTLE_MS) {
+        localStorage.setItem('lastActivity', now.toString());
+        lastWriteAt = now;
+      }
+      scheduleLogout(IDLE_TIME_MS);
     };
 
     // Check if session already expired since last activity
-    const lastActivity = localStorage.getItem('lastActivity');
-    if (lastActivity) {
-      const elapsed = Date.now() - parseInt(lastActivity, 10);
-      if (elapsed > idleTime) {
-        handleAutoLogout();
+    const lastRaw = localStorage.getItem('lastActivity');
+    const lastTs = lastRaw ? Number(lastRaw) : NaN;
+    if (Number.isFinite(lastTs) && lastTs > 0) {
+      const elapsed = Date.now() - lastTs;
+      if (elapsed > IDLE_TIME_MS) {
+        handleAutoLogout(false);
         return;
+      }
+      if (elapsed < 0) {
+        resetTimer(true);
       } else {
-        // Set timeout for the remaining time
-        if (timeoutId) clearTimeout(timeoutId);
-        timeoutId = setTimeout(handleAutoLogout, idleTime - elapsed);
+        lastWriteAt = lastTs;
+        scheduleLogout(IDLE_TIME_MS - elapsed);
       }
     } else {
-      resetTimer();
+      resetTimer(true);
     }
 
-    // Listen to user activity events
+    const onActivity = () => resetTimer(false);
     const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
     events.forEach((event) => {
-      window.addEventListener(event, resetTimer);
+      window.addEventListener(event, onActivity, { passive: true });
     });
 
-    // Cleanup on unmount or user change
     return () => {
       if (timeoutId) clearTimeout(timeoutId);
       events.forEach((event) => {
-        window.removeEventListener(event, resetTimer);
+        window.removeEventListener(event, onActivity);
       });
     };
   }, [user]);
 
   const login = async ({ username, password }) => {
-    const res = await api.post('/auth/login', { username, password });
-    localStorage.setItem('token', res.data.token);
-    localStorage.setItem('user', JSON.stringify(res.data.user));
+    const trimmedUsername = typeof username === 'string' ? username.trim() : '';
+    const res = await requestWithRetry(
+      () => api.post('/auth/login', { username: trimmedUsername, password }),
+      1,
+      1500
+    );
+    const { token, user: loggedInUser } = res?.data || {};
+    if (!token || !loggedInUser) {
+      throw new Error('Invalid response from login server');
+    }
+
+    authVersionRef.current += 1;
+    localStorage.setItem('token', token);
+    localStorage.setItem('user', JSON.stringify(loggedInUser));
     localStorage.setItem('lastActivity', Date.now().toString());
-    setUser(res.data.user);
+    setUser(loggedInUser);
+    setLoading(false);
   };
 
   const value = useMemo(

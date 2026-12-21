@@ -1,8 +1,11 @@
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
 import { getModelByResource } from '../middleware/auditMiddleware.js';
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 
 const sanitizeUser = (user) => ({
@@ -33,21 +36,43 @@ const signToken = (user) => {
 
 export const loginAdmin = async (req, res) => {
   try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ message: 'Database is temporarily unavailable. Please try again.' });
+    }
+
+    if (!process.env.JWT_SECRET) {
+      console.error('Login error: JWT_SECRET is not configured');
+      return res.status(500).json({ message: 'Server configuration error' });
+    }
+
     const { username, password } = req.body || {};
-    if (!username || !password) {
+    const trimmedUsername = typeof username === 'string' ? username.trim() : '';
+    const passwordValue = typeof password === 'string' ? password : '';
+
+    if (!trimmedUsername || !passwordValue) {
       return res.status(400).json({ message: 'username and password are required' });
     }
 
-    const user = await User.findOne({ username });
+    let user = await User.findOne({ username: trimmedUsername });
     if (!user) {
+      const ciMatches = await User.find({
+        username: new RegExp(`^${escapeRegex(trimmedUsername)}$`, 'i'),
+        isDeleted: { $ne: true }
+      }).limit(2);
+      if (ciMatches.length === 1) {
+        user = ciMatches[0];
+      }
+    }
+
+    if (!user || !user.passwordHash) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
 
     if (!['admin', 'super_admin'].includes(user.role) || user.isActive === false || user.isDeleted === true) {
-      return res.status(403).json({ message: 'Forbidden' });
+      return res.status(403).json({ message: 'Account is disabled or unauthorized' });
     }
 
-    const ok = await bcrypt.compare(password, user.passwordHash);
+    const ok = await bcrypt.compare(passwordValue, user.passwordHash);
     if (!ok) {
       return res.status(401).json({ message: 'Invalid credentials' });
     }
@@ -71,16 +96,26 @@ export const loginAdmin = async (req, res) => {
       user: sanitizeUser(user)
     });
   } catch (err) {
+    console.error('Login error:', err);
     return res.status(500).json({ message: 'Server error' });
   }
 };
 
 export const getMe = async (req, res) => {
-  const user = await User.findById(req.user.userId);
-  if (!user || user.isActive === false || user.isDeleted === true) {
-    return res.status(401).json({ message: 'Unauthorized' });
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ message: 'Database is temporarily unavailable. Please try again.' });
+    }
+
+    const user = await User.findById(req.user.userId);
+    if (!user || user.isActive === false || user.isDeleted === true) {
+      return res.status(401).json({ message: 'Unauthorized' });
+    }
+    return res.json(sanitizeUser(user));
+  } catch (err) {
+    console.error('getMe error:', err);
+    return res.status(500).json({ message: 'Server error' });
   }
-  return res.json(sanitizeUser(user));
 };
 
 export const createAdmin = async (req, res) => {

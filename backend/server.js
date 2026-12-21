@@ -37,15 +37,6 @@ if (isProduction) {
   app.set('trust proxy', 1);
 }
 
-connectDB().then(async () => {
-  try {
-    await cleanupMigratedPayments();
-    await migrateOldBuyerPayments();
-  } catch (err) {
-    console.error('Database cleanup failed on startup:', err);
-  }
-});
-
 const resolveCors = () => {
   const configured = process.env.CORS_ORIGIN?.trim();
   if (configured === '*') return { origin: true };
@@ -101,6 +92,19 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 const HOST = process.env.HOST || '0.0.0.0';
 
-app.listen(PORT, HOST, () => {
-  console.log(`Server running on http://${HOST}:${PORT} (${process.env.NODE_ENV || 'development'})`);
-});
+const startServer = async () => {
+  await connectDB();
+
+  app.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT} (${process.env.NODE_ENV || 'development'})`);
+  });
+
+  try {
+    await cleanupMigratedPayments();
+    await migrateOldBuyerPayments();
+  } catch (err) {
+    console.error('Database cleanup failed on startup:', err);
+  }
+};
+
+startServer();
