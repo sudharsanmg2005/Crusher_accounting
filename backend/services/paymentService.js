@@ -83,13 +83,13 @@ export const recordPayment = async ({ customerId, amount, date, notes, receivedB
 
     const paymentNumber = await generatePaymentNumber();
 
-    // 2. Create the payment record initially
+    // 2. Create the payment record initially (always stamped with today's date)
     const [payment] = await Payment.create(
       [
         {
           paymentNumber,
           customerId,
-          paymentDate: date ? new Date(date) : new Date(),
+          paymentDate: new Date(),
           amount: received,
           notes: notes || '',
           receivedBy: receivedBy || '',

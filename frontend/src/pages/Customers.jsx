@@ -249,10 +249,15 @@ const Customers = () => {
     await fetchCustomerHistory(customer);
   };
 
+  const getTodayLocalDate = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
   const openPaymentModal = () => {
     if (!customerDetails) return;
     setPaymentAmount(customerDetails.summary?.totalOutstandingAmount?.toString() || '');
-    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setPaymentDate(getTodayLocalDate());
     setPaymentNote('');
     setPaymentReceivedBy('');
     setPaymentModalOpen(true);
@@ -273,7 +278,6 @@ const Customers = () => {
       await api.post('/payments', {
         customerId: customerDetails.customer._id,
         amount,
-        date: paymentDate,
         notes: paymentNote,
         receivedBy: paymentReceivedBy
       });
@@ -314,7 +318,6 @@ const Customers = () => {
       setIsPaymentSubmitting(true);
       await api.put(`/payments/${editingPayment._id}`, {
         amount,
-        date: editPaymentDate,
         notes: editPaymentNote,
         receivedBy: editPaymentReceivedBy
       });
@@ -1224,14 +1227,23 @@ const Customers = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Payment Date *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-semibold text-slate-700">Payment Date *</label>
+                  <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                    Today Only
+                  </span>
+                </div>
                 <input
                   type="date"
                   required
+                  readOnly
+                  disabled
                   value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
+                  className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none"
                 />
+                <p className="text-xs text-slate-500 mt-1">
+                  Payments can only be recorded on today&apos;s date. If this payment is for another date, mention it in the description below.
+                </p>
               </div>
 
               <div>
@@ -1246,13 +1258,13 @@ const Customers = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Notes / Remarks</label>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">Description / Notes</label>
                 <textarea 
                   rows="2" 
                   value={paymentNote} 
                   onChange={(e) => setPaymentNote(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                  placeholder="E.g. Paid in Cash, Cheque number, etc."
+                  placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 in Cash, Cheque #)"
                 />
               </div>
 
@@ -1324,10 +1336,14 @@ const Customers = () => {
                 <input 
                   type="date" 
                   required
+                  readOnly
+                  disabled
                   value={editPaymentDate} 
-                  onChange={(e) => setEditPaymentDate(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
+                  className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none"
                 />
+                <p className="text-xs text-slate-500 mt-1">
+                  Payment date cannot be changed. If this payment is for another date, mention it in the description below.
+                </p>
               </div>
 
               <div>
@@ -1342,13 +1358,13 @@ const Customers = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Notes / Remarks</label>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">Description / Notes</label>
                 <textarea 
                   rows="2" 
                   value={editPaymentNote} 
                   onChange={(e) => setEditPaymentNote(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                  placeholder="E.g. Paid in Cash, Cheque number, etc."
+                  placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 in Cash, Cheque #)"
                 />
               </div>
 

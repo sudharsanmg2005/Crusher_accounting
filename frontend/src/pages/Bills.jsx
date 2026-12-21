@@ -1200,7 +1200,6 @@ const Bills = () => {
       setIsPaymentSubmitting(true);
       await api.put(`/payments/${editingPayment._id}`, {
         amount,
-        date: editPaymentDate,
         notes: editPaymentNote,
         receivedBy: editPaymentReceivedBy
       });
@@ -2408,7 +2407,10 @@ const Bills = () => {
               
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Payment Date *</label>
-                <input type="date" required value={editPaymentDate} onChange={(e) => setEditPaymentDate(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm" />
+                <input type="date" required readOnly disabled value={editPaymentDate} className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none" />
+                <p className="text-xs text-slate-500 mt-1">
+                  Payment date cannot be changed. If this payment is for another date, mention it in the description below.
+                </p>
               </div>
               
               <div>
@@ -2422,8 +2424,8 @@ const Bills = () => {
               </div>
               
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Notes</label>
-                <textarea rows="3" value={editPaymentNote} onChange={(e) => setEditPaymentNote(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm" placeholder="Add details or references..."></textarea>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Description / Notes</label>
+                <textarea rows="3" value={editPaymentNote} onChange={(e) => setEditPaymentNote(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm" placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 in Cash, Cheque #)"></textarea>
               </div>
               
               <div className="pt-4 flex justify-end space-x-3 border-t border-slate-100">

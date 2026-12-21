@@ -4,7 +4,7 @@ import Bill from '../models/Bill.js';
 
 export const createPayment = async (req, res, next) => {
   try {
-    const { customerId, amount, date, notes, receivedBy } = req.body;
+    const { customerId, amount, notes, receivedBy } = req.body;
 
     if (!customerId) {
       return res.status(400).json({ message: 'customerId is required' });
@@ -13,7 +13,6 @@ export const createPayment = async (req, res, next) => {
     const payment = await recordPayment({
       customerId,
       amount,
-      date,
       notes,
       receivedBy: receivedBy || req.user?.name || ''
     });
@@ -30,7 +29,7 @@ export const createPayment = async (req, res, next) => {
 export const updatePayment = async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { amount, date, notes, receivedBy } = req.body;
+    const { amount, notes, receivedBy } = req.body;
 
     const initialPayment = await Payment.findById(id);
     if (!initialPayment) {
@@ -57,9 +56,6 @@ export const updatePayment = async (req, res, next) => {
         payment.amount = numAmount;
       }
 
-      if (date !== undefined) {
-        payment.paymentDate = new Date(date);
-      }
       if (notes !== undefined) {
         payment.notes = notes;
       }
