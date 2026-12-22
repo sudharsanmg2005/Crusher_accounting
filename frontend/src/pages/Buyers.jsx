@@ -44,14 +44,6 @@ const Buyers = () => {
   const [paymentPaidBy, setPaymentPaidBy] = useState('');
   const [paymentDate, setPaymentDate] = useState('');
 
-  // Edit payment state
-  const [editPaymentModalOpen, setEditPaymentModalOpen] = useState(false);
-  const [editingPayment, setEditingPayment] = useState(null);
-  const [editPaymentAmount, setEditPaymentAmount] = useState('');
-  const [editPaymentNote, setEditPaymentNote] = useState('');
-  const [editPaymentPaidBy, setEditPaymentPaidBy] = useState('');
-  const [editPaymentDate, setEditPaymentDate] = useState('');
-
   // Submission locking states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
@@ -275,12 +267,17 @@ const Buyers = () => {
     }
   };
 
+  const getTodayLocalDate = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
   const openPaymentModal = () => {
     if (!buyerDetails) return;
     setPaymentAmount(buyerDetails.summary?.totalOutstandingAmount?.toString() || '');
     setPaymentNote('');
     setPaymentPaidBy(user?.name || '');
-    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setPaymentDate(getTodayLocalDate());
     setPaymentModalOpen(true);
   };
 
@@ -299,7 +296,6 @@ const Buyers = () => {
       await api.post('/buyer-payments', {
         buyerId: buyerDetails.buyer._id,
         amount,
-        date: paymentDate,
         notes: paymentNote,
         paidBy: paymentPaidBy
       });
@@ -308,42 +304,6 @@ const Buyers = () => {
     } catch (error) {
       console.error('Error recording buyer payment', error);
       alert(error.response?.data?.message || 'Error recording payment');
-    } finally {
-      setIsPaymentSubmitting(false);
-    }
-  };
-
-  const openEditPaymentModal = (pay) => {
-    setEditingPayment(pay);
-    setEditPaymentAmount(pay.amount.toString());
-    setEditPaymentDate(pay.paymentDate.split('T')[0]);
-    setEditPaymentNote(pay.notes || '');
-    setEditPaymentPaidBy(pay.paidBy || '');
-    setEditPaymentModalOpen(true);
-  };
-
-  const handleEditPaymentSubmit = async (e) => {
-    e.preventDefault();
-    if (isPaymentSubmitting) return;
-    const amount = Number(editPaymentAmount);
-    if (!amount || amount <= 0) {
-      alert('Please enter a valid payment amount');
-      return;
-    }
-
-    try {
-      setIsPaymentSubmitting(true);
-      await api.put(`/buyer-payments/${editingPayment._id}`, {
-        amount,
-        date: editPaymentDate,
-        notes: editPaymentNote,
-        paidBy: editPaymentPaidBy
-      });
-      setEditPaymentModalOpen(false);
-      fetchBuyerHistory(buyerDetails.buyer);
-    } catch (error) {
-      console.error('Error updating payment', error);
-      alert(error.response?.data?.message || 'Error updating payment');
     } finally {
       setIsPaymentSubmitting(false);
     }
@@ -979,13 +939,6 @@ const Buyers = () => {
                               {canWrite && (
                                 <td className="p-3 text-right space-x-2 whitespace-nowrap">
                                   <button
-                                    onClick={() => openEditPaymentModal(pay)}
-                                    className="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-colors inline-flex items-center"
-                                    title="Edit Payment"
-                                  >
-                                    <EditIcon className="h-4 w-4" />
-                                  </button>
-                                  <button
                                     onClick={() => handleDeletePayment(pay)}
                                     className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded-lg transition-colors inline-flex items-center"
                                     title="Delete Payment"
@@ -1086,13 +1039,6 @@ const Buyers = () => {
                               <td className="p-4 text-right font-semibold text-slate-800">₹{Number(pay.outstandingBalanceAfterPayment || 0).toLocaleString()}</td>
                               {canWrite && (
                                 <td className="p-4 text-right space-x-2.5 whitespace-nowrap">
-                                  <button
-                                    onClick={() => openEditPaymentModal(pay)}
-                                    className="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-colors inline-flex items-center"
-                                    title="Edit Payment"
-                                  >
-                                    <EditIcon className="h-4 w-4" />
-                                  </button>
                                   <button
                                     onClick={() => handleDeletePayment(pay)}
                                     className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded-lg transition-colors inline-flex items-center"
@@ -1248,14 +1194,23 @@ const Buyers = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Payment Date *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-sm font-semibold text-slate-700">Payment Date *</label>
+                  <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                    Today Only
+                  </span>
+                </div>
                 <input
                   type="date"
                   required
+                  readOnly
+                  disabled
                   value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
+                  className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none"
                 />
+                <p className="text-xs text-slate-500 mt-1">
+                  Payments can only be recorded on today&apos;s date. If this payment is for another date, mention it in the description below.
+                </p>
               </div>
 
               <div>
@@ -1270,13 +1225,13 @@ const Buyers = () => {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Notes / Remarks</label>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">Description / Notes</label>
                 <textarea
                   rows="2"
                   value={paymentNote}
                   onChange={(e) => setPaymentNote(e.target.value)}
                   className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                  placeholder="E.g. Bank Transfer, Cheque no., etc."
+                  placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 via Bank Transfer, Cheque #)"
                 />
               </div>
 
@@ -1297,98 +1252,6 @@ const Buyers = () => {
         </div>
       )}
 
-      {/* Edit Buyer Payment Modal */}
-      {editPaymentModalOpen && editingPayment && buyerDetails && (
-        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[60] animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-blue-50">
-              <h2 className="text-xl font-bold text-blue-900">Edit Payment to Buyer</h2>
-              <button onClick={() => setEditPaymentModalOpen(false)} className="text-blue-400 hover:text-blue-600 text-2xl leading-none font-bold">&times;</button>
-            </div>
-
-            <form onSubmit={handleEditPaymentSubmit} className="p-6 space-y-4">
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-500 font-medium">Buyer:</span>
-                  <span className="font-bold text-slate-800">{buyerDetails.buyer?.name}</span>
-                </div>
-                <div className="flex justify-between items-center py-1 mt-1 border-t border-slate-100">
-                  <span className="text-blue-600 font-semibold">Payment Number:</span>
-                  <span className="font-bold text-blue-700">{editingPayment.paymentNumber}</span>
-                </div>
-                <div className="flex justify-between items-center py-1 mt-1 border-t border-slate-100">
-                  <span className="text-slate-500 font-semibold">Current Balance:</span>
-                  {buyerDetails.summary?.advanceCredit > 0 ? (
-                    <span className="font-extrabold text-emerald-600 text-base">₹{Number(buyerDetails.summary.advanceCredit).toLocaleString()} Credit</span>
-                  ) : (
-                    <span className="font-extrabold text-rose-600 text-base">₹{Number(buyerDetails.summary?.totalOutstandingAmount || 0).toLocaleString()} Due</span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Payment Date *</label>
-                <input
-                  type="date"
-                  required
-                  value={editPaymentDate}
-                  onChange={(e) => setEditPaymentDate(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Amount Paid (₹) *</label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold">₹</span>
-                  <input
-                    type="number"
-                    required
-                    value={editPaymentAmount}
-                    onChange={(e) => setEditPaymentAmount(e.target.value)}
-                    min="1"
-                    step="0.01"
-                    className="w-full text-xl font-extrabold border border-slate-300 rounded-lg p-3 pl-8 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white text-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Paid By</label>
-                <input
-                  type="text"
-                  value={editPaymentPaidBy}
-                  onChange={(e) => setEditPaymentPaidBy(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Notes / Remarks</label>
-                <textarea
-                  rows="2"
-                  value={editPaymentNote}
-                  onChange={(e) => setEditPaymentNote(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                />
-              </div>
-
-              <div className="pt-4 flex justify-end space-x-3 border-t border-slate-100">
-                <button type="button" onClick={() => setEditPaymentModalOpen(false)} className="px-4 py-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg font-semibold text-sm transition">
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isPaymentSubmitting || Number(editPaymentAmount) <= 0}
-                  className="px-5 py-2 bg-blue-600 text-white rounded-lg font-semibold text-sm hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none transition shadow-md"
-                >
-                  {isPaymentSubmitting ? 'Saving...' : 'Update Payment'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

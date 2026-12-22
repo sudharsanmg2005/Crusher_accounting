@@ -56,14 +56,6 @@ const Customers = () => {
   const [paymentReceivedBy, setPaymentReceivedBy] = useState('');
   const [paymentDate, setPaymentDate] = useState('');
   
-  // Payment editing state
-  const [editPaymentModalOpen, setEditPaymentModalOpen] = useState(false);
-  const [editingPayment, setEditingPayment] = useState(null);
-  const [editPaymentAmount, setEditPaymentAmount] = useState('');
-  const [editPaymentDate, setEditPaymentDate] = useState('');
-  const [editPaymentNote, setEditPaymentNote] = useState('');
-  const [editPaymentReceivedBy, setEditPaymentReceivedBy] = useState('');
-  
   const [formData, setFormData] = useState({ name: '', phone: '', address: '', vehicles: [] });
   const [newVehicle, setNewVehicle] = useState('');
   const [expandedVehicleId, setExpandedVehicleId] = useState(null);
@@ -290,44 +282,6 @@ const Customers = () => {
     } catch (error) {
       console.error('Error processing payment', error);
       alert('Error processing payment: ' + (error.response?.data?.message || 'Unknown error'));
-    } finally {
-      setIsPaymentSubmitting(false);
-    }
-  };
-
-  const openEditPaymentModal = (pay) => {
-    setEditingPayment(pay);
-    setEditPaymentAmount(pay.amount.toString());
-    const dateStr = pay.paymentDate ? new Date(pay.paymentDate).toISOString().split('T')[0] : '';
-    setEditPaymentDate(dateStr);
-    setEditPaymentNote(pay.notes || '');
-    setEditPaymentReceivedBy(pay.receivedBy || '');
-    setEditPaymentModalOpen(true);
-  };
-
-  const handleEditPaymentSubmit = async (e) => {
-    e.preventDefault();
-    if (isPaymentSubmitting) return;
-    const amount = Number(editPaymentAmount);
-    if (!amount || amount <= 0) {
-      alert('Please enter a valid payment amount');
-      return;
-    }
-    // Overpayments are allowed and rollover as credit.
-    try {
-      setIsPaymentSubmitting(true);
-      await api.put(`/payments/${editingPayment._id}`, {
-        amount,
-        notes: editPaymentNote,
-        receivedBy: editPaymentReceivedBy
-      });
-      setEditPaymentModalOpen(false);
-      setEditingPayment(null);
-      await fetchCustomerHistory(customerDetails.customer);
-      fetchCustomers(); // Refresh list balances
-    } catch (error) {
-      console.error('Error updating payment', error);
-      alert('Error updating payment: ' + (error.response?.data?.message || 'Unknown error'));
     } finally {
       setIsPaymentSubmitting(false);
     }
@@ -963,13 +917,6 @@ const Customers = () => {
                               {canWrite && (
                                 <td className="p-3 text-right space-x-2 whitespace-nowrap">
                                   <button 
-                                    onClick={() => openEditPaymentModal(pay)} 
-                                    className="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-colors inline-flex items-center" 
-                                    title="Edit Payment"
-                                  >
-                                    <EditIcon className="h-4 w-4" />
-                                  </button>
-                                  <button 
                                     onClick={() => handleDeletePayment(pay)} 
                                     className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded-lg transition-colors inline-flex items-center" 
                                     title="Delete Payment"
@@ -1071,13 +1018,6 @@ const Customers = () => {
                               <td className="p-4 text-right font-semibold text-slate-800">₹{Number(pay.outstandingBalanceAfterPayment || 0).toLocaleString()}</td>
                               {canWrite && (
                                 <td className="p-4 text-right space-x-2.5 whitespace-nowrap">
-                                  <button 
-                                    onClick={() => openEditPaymentModal(pay)} 
-                                    className="text-blue-600 hover:text-blue-800 hover:bg-blue-50 p-1.5 rounded-lg transition-colors inline-flex items-center" 
-                                    title="Edit Payment"
-                                  >
-                                    <EditIcon className="h-4 w-4" />
-                                  </button>
                                   <button 
                                     onClick={() => handleDeletePayment(pay)} 
                                     className="text-red-600 hover:text-red-800 hover:bg-red-50 p-1.5 rounded-lg transition-colors inline-flex items-center" 
@@ -1285,105 +1225,6 @@ const Customers = () => {
         </div>
       )}
 
-      {/* Edit Customer Payment Modal */}
-      {editPaymentModalOpen && editingPayment && customerDetails && (
-        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-[60] animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-blue-50">
-              <h2 className="text-xl font-bold text-blue-900">Edit Customer Payment</h2>
-              <button onClick={() => setEditPaymentModalOpen(false)} className="text-blue-400 hover:text-blue-600 text-2xl leading-none font-bold">&times;</button>
-            </div>
-            
-            <form onSubmit={handleEditPaymentSubmit} className="p-6 space-y-4">
-              <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
-                <div className="flex justify-between items-center py-1">
-                  <span className="text-slate-500 font-medium">Customer:</span>
-                  <span className="font-bold text-slate-800">{customerDetails.customer?.name}</span>
-                </div>
-                <div className="flex justify-between items-center py-1 mt-1 border-t border-slate-100">
-                  <span className="text-blue-600 font-semibold">Payment Number:</span>
-                  <span className="font-bold text-blue-700">{editingPayment.paymentNumber}</span>
-                </div>
-                <div className="flex justify-between items-center py-1 mt-1 border-t border-slate-100">
-                  <span className="text-slate-500 font-semibold">Current Balance:</span>
-                  {customerDetails.summary?.advanceCredit > 0 ? (
-                    <span className="font-extrabold text-emerald-600 text-base">₹{Number(customerDetails.summary.advanceCredit).toLocaleString()} Credit</span>
-                  ) : (
-                    <span className="font-extrabold text-rose-600 text-base">₹{Number(customerDetails.summary?.totalOutstandingAmount || 0).toLocaleString()} Due</span>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Amount Paid (₹) *</label>
-                <div className="relative">
-                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 font-bold">₹</span>
-                  <input 
-                    type="number" 
-                    required 
-                    value={editPaymentAmount} 
-                    onChange={(e) => setEditPaymentAmount(e.target.value)} 
-                    min="1" 
-                    step="0.01"
-                    className="w-full text-xl font-extrabold border border-slate-300 rounded-lg p-3 pl-8 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition bg-white text-slate-800"
-                    placeholder="Enter amount"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Payment Date *</label>
-                <input 
-                  type="date" 
-                  required
-                  readOnly
-                  disabled
-                  value={editPaymentDate} 
-                  className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none"
-                />
-                <p className="text-xs text-slate-500 mt-1">
-                  Payment date cannot be changed. If this payment is for another date, mention it in the description below.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Received By</label>
-                <input 
-                  type="text" 
-                  value={editPaymentReceivedBy} 
-                  onChange={(e) => setEditPaymentReceivedBy(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                  placeholder="Employee name or Cashier"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Description / Notes</label>
-                <textarea 
-                  rows="2" 
-                  value={editPaymentNote} 
-                  onChange={(e) => setEditPaymentNote(e.target.value)}
-                  className="w-full border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-white text-slate-800"
-                  placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 in Cash, Cheque #)"
-                />
-              </div>
-
-              <div className="pt-4 flex justify-end space-x-3 border-t border-slate-100">
-                <button type="button" onClick={() => setEditPaymentModalOpen(false)} className="px-4 py-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg font-semibold text-sm transition">
-                  Cancel
-                </button>
-                <button 
-                  type="submit" 
-                  disabled={isPaymentSubmitting || Number(editPaymentAmount) <= 0}
-                  className="px-5 py-2 bg-blue-600 text-white rounded-lg font-semibold text-sm hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none transition shadow-md"
-                >
-                  {isPaymentSubmitting ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

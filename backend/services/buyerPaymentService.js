@@ -54,12 +54,13 @@ export const recordBuyerPayment = async ({ buyerId, amount, date, notes, paidBy 
     }
 
     const paymentNumber = await generateBuyerPaymentNumber();
+    const paymentDate = new Date();
 
-    // Create Expense of type "Load"
+    // Create Expense of type "Load" (always stamped with today's date)
     const [expense] = await Expense.create(
       [
         {
-          date: date ? new Date(date) : new Date(),
+          date: paymentDate,
           type: 'Load',
           description: `Payment to Buyer: ${buyer.name}${notes ? ` - ${notes}` : ''}`,
           amount: received,
@@ -74,7 +75,7 @@ export const recordBuyerPayment = async ({ buyerId, amount, date, notes, paidBy 
         {
           paymentNumber,
           buyerId,
-          paymentDate: date ? new Date(date) : new Date(),
+          paymentDate,
           amount: received,
           notes: notes || '',
           paidBy: paidBy || '',

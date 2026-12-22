@@ -49,14 +49,6 @@ const Bills = () => {
   const [formData, setFormData] = useState(emptyForm());
   const [editFormData, setEditFormData] = useState({ customer: '', material: '', vehicleNumber: '', quantity: '', quantityUnit: 'ton', pricePerUnit: '', passAmount: '', date: '' });
   
-  // State for payment editing/deleting
-  const [editPaymentModalOpen, setEditPaymentModalOpen] = useState(false);
-  const [editingPayment, setEditingPayment] = useState(null);
-  const [editPaymentAmount, setEditPaymentAmount] = useState('');
-  const [editPaymentDate, setEditPaymentDate] = useState('');
-  const [editPaymentNote, setEditPaymentNote] = useState('');
-  const [editPaymentReceivedBy, setEditPaymentReceivedBy] = useState('');
-
   // State for creating new customer
   const [isCreateCustomerOpen, setIsCreateCustomerOpen] = useState(false);
   const [newCustomerData, setNewCustomerData] = useState({ name: '', phone: '', address: '' });
@@ -66,7 +58,6 @@ const Bills = () => {
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
   const [isEditSubmitting, setIsEditSubmitting] = useState(false);
   const [isCustomerSubmitting, setIsCustomerSubmitting] = useState(false);
-  const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
 
   // State for payment history
   const [expandedBillId, setExpandedBillId] = useState(null);
@@ -1174,46 +1165,6 @@ const Bills = () => {
       setPaymentHistory(prev => ({...prev, [billId]: bill.payments || []}));
     } catch (error) {
       console.error('Error refreshing payment history', error);
-    }
-  };
-
-  const openEditPaymentModal = (pay) => {
-    setEditingPayment(pay);
-    // Use fullAmount if available, fallback to amount (which is the allocated portion)
-    setEditPaymentAmount((pay.fullAmount ?? pay.amount).toString());
-    const dateStr = pay.date || pay.paymentDate ? new Date(pay.date || pay.paymentDate).toISOString().split('T')[0] : '';
-    setEditPaymentDate(dateStr);
-    setEditPaymentNote(pay.note || pay.notes || '');
-    setEditPaymentReceivedBy(pay.method || pay.receivedBy || '');
-    setEditPaymentModalOpen(true);
-  };
-
-  const handleEditPaymentSubmit = async (e) => {
-    e.preventDefault();
-    if (isPaymentSubmitting) return;
-    const amount = Number(editPaymentAmount);
-    if (!amount || amount <= 0) {
-      alert('Please enter a valid payment amount');
-      return;
-    }
-    try {
-      setIsPaymentSubmitting(true);
-      await api.put(`/payments/${editingPayment._id}`, {
-        amount,
-        notes: editPaymentNote,
-        receivedBy: editPaymentReceivedBy
-      });
-      setEditPaymentModalOpen(false);
-      setEditingPayment(null);
-      await fetchData();
-      if (expandedBillId) {
-        await refreshPaymentHistory(expandedBillId);
-      }
-    } catch (error) {
-      console.error('Error updating payment', error);
-      alert('Error updating payment: ' + (error.response?.data?.message || 'Unknown error'));
-    } finally {
-      setIsPaymentSubmitting(false);
     }
   };
 
@@ -2384,56 +2335,6 @@ const Bills = () => {
                 </button>
                 <button type="submit" disabled={isCustomerSubmitting} className="px-5 py-2 bg-green-600 text-white rounded-lg font-medium hover:bg-green-700 transition shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none">
                   {isCustomerSubmitting ? 'Creating...' : 'Create Customer'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-      {/* Edit Payment Modal */}
-      {editPaymentModalOpen && editingPayment && (
-        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50 animate-in fade-in duration-200">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-md overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-blue-50">
-              <h2 className="text-xl font-bold text-blue-900">Edit Payment Details</h2>
-              <button onClick={() => setEditPaymentModalOpen(false)} className="text-blue-400 hover:text-blue-600 text-2xl leading-none">&times;</button>
-            </div>
-            
-            <form onSubmit={handleEditPaymentSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Payment Number</label>
-                <input type="text" disabled value={editingPayment.paymentNumber || '—'} className="w-full border border-slate-200 rounded-lg p-2.5 bg-slate-50 text-slate-400 outline-none cursor-not-allowed text-sm" />
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Payment Date *</label>
-                <input type="date" required readOnly disabled value={editPaymentDate} className="w-full border border-slate-200 rounded-lg p-2.5 text-sm bg-slate-100 text-slate-500 cursor-not-allowed outline-none" />
-                <p className="text-xs text-slate-500 mt-1">
-                  Payment date cannot be changed. If this payment is for another date, mention it in the description below.
-                </p>
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Total Payment Amount (₹) *</label>
-                <input type="number" required min="1" step="0.01" value={editPaymentAmount} onChange={(e) => setEditPaymentAmount(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm font-semibold text-slate-900" />
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Received By</label>
-                <input type="text" value={editPaymentReceivedBy} onChange={(e) => setEditPaymentReceivedBy(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm" placeholder="e.g. cashier name" />
-              </div>
-              
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">Description / Notes</label>
-                <textarea rows="3" value={editPaymentNote} onChange={(e) => setEditPaymentNote(e.target.value)} className="w-full border border-slate-300 rounded-lg p-2.5 text-sm" placeholder="If for another date, mention the date here (e.g. Paid on 18-12-2026 in Cash, Cheque #)"></textarea>
-              </div>
-              
-              <div className="pt-4 flex justify-end space-x-3 border-t border-slate-100">
-                <button type="button" onClick={() => setEditPaymentModalOpen(false)} className="px-4 py-2 text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg font-medium transition text-sm">
-                  Cancel
-                </button>
-                <button type="submit" disabled={isPaymentSubmitting} className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition shadow-md text-sm disabled:opacity-50 disabled:cursor-not-allowed disabled:pointer-events-none">
-                  {isPaymentSubmitting ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>

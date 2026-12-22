@@ -1,6 +1,5 @@
 import { recordPayment, recalculateCustomerBalances, runInTransaction } from '../services/paymentService.js';
 import Payment from '../models/Payment.js';
-import Bill from '../models/Bill.js';
 
 export const createPayment = async (req, res, next) => {
   try {
@@ -22,61 +21,6 @@ export const createPayment = async (req, res, next) => {
       auditDetails: `Recorded customer payment of ${amount} for customer ${customerId}`
     });
   } catch (err) {
-    next(err);
-  }
-};
-
-export const updatePayment = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { amount, notes, receivedBy } = req.body;
-
-    const initialPayment = await Payment.findById(id);
-    if (!initialPayment) {
-      return res.status(404).json({ message: 'Payment not found' });
-    }
-
-    const customerId = initialPayment.customerId;
-
-    const updatedPayment = await runInTransaction(async (session) => {
-      const payment = await Payment.findById(id).session(session);
-      if (!payment) {
-        const err = new Error('Payment not found');
-        err.statusCode = 404;
-        throw err;
-      }
-
-      if (amount !== undefined) {
-        const numAmount = Number(amount);
-        if (Number.isNaN(numAmount) || numAmount <= 0) {
-          const err = new Error('Payment amount must be greater than zero');
-          err.statusCode = 400;
-          throw err;
-        }
-        payment.amount = numAmount;
-      }
-
-      if (notes !== undefined) {
-        payment.notes = notes;
-      }
-      if (receivedBy !== undefined) {
-        payment.receivedBy = receivedBy;
-      }
-
-      await payment.save({ session });
-
-      // Recalculate balances and allocations for the customer
-      await recalculateCustomerBalances(customerId, session);
-
-      return await Payment.findById(id).session(session);
-    }, customerId ? `customer:${customerId}` : null);
-
-    res.json({
-      payment: updatedPayment,
-      auditDetails: `Updated payment ${updatedPayment.paymentNumber} for customer ${customerId} to amount ${updatedPayment.amount}`
-    });
-  } catch (err) {
-    if (err.statusCode) res.status(err.statusCode);
     next(err);
   }
 };
