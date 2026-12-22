@@ -28,14 +28,34 @@ const Login = () => {
     }
   }, [user, navigate]);
 
-  useEffect(() => {
-    // Pre-warm the API server while the user enters credentials
-    api.get('/health').catch(() => {});
-  }, []);
-
   const [form, setForm] = useState({ username: '', password: '' });
   const [submitting, setSubmitting] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    // Pre-warm the API server while the user enters credentials
+    const slowTimer = setTimeout(() => {
+      if (active) setStatusMessage('Server is waking up, please wait a moment...');
+    }, 2500);
+
+    api.get('/health')
+      .then(() => {
+        if (active) setStatusMessage('');
+      })
+      .catch(() => {
+        // Ignore wake-up errors; submit will report real errors
+      })
+      .finally(() => {
+        clearTimeout(slowTimer);
+      });
+
+    return () => {
+      active = false;
+      clearTimeout(slowTimer);
+    };
+  }, []);
 
   const onChange = (e) => {
     if (error) setError('');
@@ -46,14 +66,23 @@ const Login = () => {
     e.preventDefault();
     setSubmitting(true);
     setError('');
+    setStatusMessage('');
 
     try {
-      await login({
-        username: form.username.trim(),
-        password: form.password
-      });
+      await login(
+        {
+          username: form.username.trim(),
+          password: form.password
+        },
+        {
+          onRetry: (attempt) => {
+            setStatusMessage(`Server is starting up — retrying (${attempt}/2)...`);
+          }
+        }
+      );
       // Navigation is handled by the useEffect hook when the user state updates
     } catch (err) {
+      setStatusMessage('');
       setError(getLoginErrorMessage(err));
       setSubmitting(false);
     }
@@ -96,6 +125,12 @@ const Login = () => {
               placeholder="••••••••"
             />
           </div>
+
+          {statusMessage && !error && (
+            <div className="text-sm text-blue-700 bg-blue-50 border border-blue-200 p-3 rounded-lg">
+              {statusMessage}
+            </div>
+          )}
 
           {error && <div className="text-sm text-red-700 bg-red-50 border border-red-200 p-3 rounded-lg">{error}</div>}
 

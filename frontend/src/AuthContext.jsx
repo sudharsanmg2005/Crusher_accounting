@@ -25,14 +25,15 @@ const clearStoredAuth = () => {
 
 const isTransientError = (err) => {
   if (!err) return false;
-  if (!err.response) return true; // Network error / CORS glitch / timeout
+  if (err.code === 'ECONNABORTED') return false; // Already waited the full request timeout
+  if (!err.response) return true; // Network error / CORS preflight glitch while server wakes up
   const status = err.response.status;
   return status === 502 || status === 503 || status === 504;
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const requestWithRetry = async (fn, retries = 1, delayMs = 1500) => {
+const requestWithRetry = async (fn, retries = 2, baseDelayMs = 2000, onRetry) => {
   let lastError;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
@@ -40,7 +41,8 @@ const requestWithRetry = async (fn, retries = 1, delayMs = 1500) => {
     } catch (err) {
       lastError = err;
       if (attempt < retries && isTransientError(err)) {
-        await sleep(delayMs);
+        if (onRetry) onRetry(attempt + 1, retries);
+        await sleep(baseDelayMs * (attempt + 1));
         continue;
       }
       throw err;
@@ -200,12 +202,13 @@ export const AuthProvider = ({ children }) => {
     };
   }, [user]);
 
-  const login = async ({ username, password }) => {
+  const login = async ({ username, password }, options = {}) => {
     const trimmedUsername = typeof username === 'string' ? username.trim() : '';
     const res = await requestWithRetry(
       () => api.post('/auth/login', { username: trimmedUsername, password }),
-      1,
-      1500
+      2,
+      2000,
+      options.onRetry
     );
     const { token, user: loggedInUser } = res?.data || {};
     if (!token || !loggedInUser) {
