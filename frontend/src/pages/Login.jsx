@@ -7,15 +7,16 @@ const getLoginErrorMessage = (err) => {
   const serverMessage = err?.response?.data?.message;
   if (serverMessage) return serverMessage;
   if (err?.code === 'ECONNABORTED') {
-    return 'Server is taking too long to respond (it may be waking up). Please try again.';
+    return 'Server is taking too long to respond (timeout). Please wait a moment and try again.';
   }
   if (!err?.response) {
-    return 'Cannot reach the server. Please check your internet connection or ensure the backend is running.';
+    const code = err?.code ? ` (${err.code})` : '';
+    return `Cannot reach the server${code}. Check your internet connection, VPN/ad-blocker, or whether the backend is running.`;
   }
   if (err.response.status >= 502 && err.response.status <= 504) {
-    return 'Server is starting up. Please wait a few seconds and try again.';
+    return `Server is starting up or temporarily unavailable (HTTP ${err.response.status}). Please wait a few seconds and try again.`;
   }
-  return 'Login failed';
+  return `Login failed (HTTP ${err.response.status})`;
 };
 
 const Login = () => {
@@ -75,8 +76,11 @@ const Login = () => {
           password: form.password
         },
         {
-          onRetry: (attempt) => {
-            setStatusMessage(`Server is starting up — retrying (${attempt}/2)...`);
+          onRetry: (attempt, total, err) => {
+            const reason = err?.response?.status
+              ? `HTTP ${err.response.status}`
+              : (err?.code || 'network error');
+            setStatusMessage(`Connection issue (${reason}) — retrying (${attempt}/${total})...`);
           }
         }
       );

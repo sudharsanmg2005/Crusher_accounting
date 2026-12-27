@@ -41,7 +41,7 @@ const requestWithRetry = async (fn, retries = 2, baseDelayMs = 2000, onRetry) =>
     } catch (err) {
       lastError = err;
       if (attempt < retries && isTransientError(err)) {
-        if (onRetry) onRetry(attempt + 1, retries);
+        if (onRetry) onRetry(attempt + 1, retries, err);
         await sleep(baseDelayMs * (attempt + 1));
         continue;
       }

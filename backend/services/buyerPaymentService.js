@@ -196,8 +196,14 @@ export const migrateOldBuyerPayments = async () => {
     const Expense = (await import('../models/Expense.js')).default;
     const Buyer = (await import('../models/Buyer.js')).default;
 
-    const payments = await BuyerPayment.find();
-    console.log(`[Migration] Found ${payments.length} buyer payments to check/migrate.`);
+    const payments = await BuyerPayment.find({
+      $or: [{ expenseId: null }, { expenseId: { $exists: false } }]
+    });
+    if (payments.length === 0) {
+      console.log('[Migration] All buyer payments are already synced with the Expense system.');
+      return;
+    }
+    console.log(`[Migration] Found ${payments.length} buyer payments missing expense link.`);
 
     let migratedCount = 0;
     for (const payment of payments) {

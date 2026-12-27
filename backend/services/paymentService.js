@@ -234,14 +234,14 @@ export const cleanupMigratedPayments = async () => {
     });
     if (deleteResult.deletedCount > 0) {
       console.log(`[Cleanup] Removed ${deleteResult.deletedCount} auto-migrated payment records.`);
+      const customers = await Customer.find({ isDeleted: false });
+      for (const customer of customers) {
+        await recalculateCustomerBalances(customer._id);
+      }
+      console.log('[Cleanup] Database cleanup & outstanding balance reconciliation complete.');
+    } else {
+      console.log('[Cleanup] No auto-migrated payment records found; skipping full reconciliation.');
     }
-
-    // Make sure all customers have their balances/allocations computed based strictly on real payments
-    const customers = await Customer.find({ isDeleted: false });
-    for (const customer of customers) {
-      await recalculateCustomerBalances(customer._id);
-    }
-    console.log('[Cleanup] Database cleanup & outstanding balance reconciliation complete.');
   } catch (err) {
     console.error('[Cleanup] Error during migrated payments cleanup:', err);
   }
