@@ -923,15 +923,19 @@ const Customers = () => {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {customerDetails.bills?.slice(0, 5).map((bill) => (
-                            <tr key={bill._id} className="hover:bg-slate-50">
-                              <td className="p-3 text-slate-500">{formatDateTime(bill.date).date}</td>
-                              <td className="p-3 text-right font-medium text-slate-800">₹{(bill.totalAmount + (bill.passAmount || 0)).toLocaleString()}</td>
-                              <td className={`p-3 text-right font-bold ${bill.pendingAmount > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
-                                ₹{bill.pendingAmount.toLocaleString()}
-                              </td>
-                            </tr>
-                          ))}
+                          {customerDetails.bills?.slice(0, 5).map((bill) => {
+                            const grandTotal = Number(bill.totalAmount || 0) + Number(bill.passAmount || 0);
+                            const pending = Number(bill.pendingAmount ?? Math.max(0, grandTotal - Number(bill.allocatedAmount || 0)));
+                            return (
+                              <tr key={bill._id} className="hover:bg-slate-50">
+                                <td className="p-3 text-slate-500">{formatDateTime(bill.date).date}</td>
+                                <td className="p-3 text-right font-medium text-slate-800">₹{grandTotal.toLocaleString()}</td>
+                                <td className={`p-3 text-right font-bold ${pending > 0 ? 'text-rose-600' : 'text-slate-500'}`}>
+                                  ₹{pending.toLocaleString()}
+                                </td>
+                              </tr>
+                            );
+                          })}
                           {(!customerDetails.bills || customerDetails.bills.length === 0) && (
                             <tr>
                               <td colSpan={3} className="p-8 text-center text-slate-400">No bills found</td>
@@ -964,7 +968,7 @@ const Customers = () => {
                             <tr key={pay._id} className="hover:bg-slate-50">
                               <td className="p-3 font-semibold text-slate-700">{pay.paymentNumber}</td>
                               <td className="p-3 text-slate-500">{formatDateTime(pay.paymentDate).date}</td>
-                              <td className="p-3 text-right font-bold text-emerald-700">₹{pay.amount.toLocaleString()}</td>
+                              <td className="p-3 text-right font-bold text-emerald-700">₹{Number(pay.amount || 0).toLocaleString()}</td>
                               <td className="p-3 text-slate-600">{pay.receivedBy || '—'}</td>
                               {canWrite && (
                                 <td className="p-3 text-right space-x-2 whitespace-nowrap">
@@ -1006,16 +1010,19 @@ const Customers = () => {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {customerDetails.bills?.map((bill) => {
-                        const hasPending = bill.pendingAmount > 0;
+                        const grandTotal = Number(bill.totalAmount || 0) + Number(bill.passAmount || 0);
+                        const allocated = Number(bill.allocatedAmount || 0);
+                        const pending = Number(bill.pendingAmount ?? Math.max(0, grandTotal - allocated));
+                        const hasPending = pending > 0;
                         return (
                           <tr key={bill._id} className={`hover:bg-slate-50/80 transition ${hasPending ? 'bg-rose-50/20' : ''}`}>
                             <td className="p-4 text-slate-500">{formatDateTime(bill.date).date}</td>
                             <td className="p-4 text-slate-600 font-mono text-xs">{bill.vehicleNumber || '—'}</td>
                             <td className="p-4 text-slate-600">{bill.materialNameSnapshot}</td>
-                            <td className="p-4 text-right font-semibold text-slate-800">₹{(bill.totalAmount + (bill.passAmount || 0)).toLocaleString()}</td>
-                            <td className="p-4 text-right text-slate-600">₹{(bill.allocatedAmount || 0).toLocaleString()}</td>
+                            <td className="p-4 text-right font-semibold text-slate-800">₹{grandTotal.toLocaleString()}</td>
+                            <td className="p-4 text-right text-slate-600">₹{allocated.toLocaleString()}</td>
                             <td className={`p-4 text-right font-bold ${hasPending ? 'text-rose-600' : 'text-slate-500'}`}>
-                              ₹{bill.pendingAmount.toLocaleString()}
+                              ₹{pending.toLocaleString()}
                             </td>
                           </tr>
                         );
@@ -1064,7 +1071,7 @@ const Customers = () => {
                               </td>
                               <td className="p-4 font-semibold text-slate-800">{pay.paymentNumber}</td>
                               <td className="p-4 text-slate-500">{formatDateTime(pay.paymentDate).date}</td>
-                              <td className="p-4 text-right font-bold text-emerald-700">₹{pay.amount.toLocaleString()}</td>
+                              <td className="p-4 text-right font-bold text-emerald-700">₹{Number(pay.amount || 0).toLocaleString()}</td>
                               <td className="p-4 text-slate-600">{pay.receivedBy || '—'}</td>
                               <td className="p-4 text-slate-500 italic truncate max-w-xs">{pay.notes || '—'}</td>
                               <td className="p-4 text-right font-semibold text-slate-800">₹{Number(pay.outstandingBalanceAfterPayment || 0).toLocaleString()}</td>
@@ -1089,7 +1096,7 @@ const Customers = () => {
                                       {pay.allocationDetails?.map((alloc, idx) => (
                                         <div key={idx} className="bg-white border border-slate-200/80 rounded-lg p-2.5 shadow-sm text-xs font-mono">
                                           <div className="text-slate-400 text-[10px] uppercase font-bold mb-1">Allocated</div>
-                                          <div className="font-bold text-emerald-600">₹{alloc.allocatedAmount.toLocaleString()}</div>
+                                          <div className="font-bold text-emerald-600">₹{Number(alloc.allocatedAmount || 0).toLocaleString()}</div>
                                         </div>
                                       ))}
                                       {(!pay.allocationDetails || pay.allocationDetails.length === 0) && (
@@ -1142,13 +1149,13 @@ const Customers = () => {
                           </td>
                           <td className="p-4 font-semibold text-slate-800">{row.referenceNumber}</td>
                           <td className="p-4 text-right text-rose-600 font-semibold">
-                            {row.debit > 0 ? `₹${row.debit.toLocaleString()}` : '—'}
+                            {Number(row.debit || 0) > 0 ? `₹${Number(row.debit || 0).toLocaleString()}` : '—'}
                           </td>
                           <td className="p-4 text-right text-emerald-700 font-semibold">
-                            {row.credit > 0 ? `₹${row.credit.toLocaleString()}` : '—'}
+                            {Number(row.credit || 0) > 0 ? `₹${Number(row.credit || 0).toLocaleString()}` : '—'}
                           </td>
                           <td className="p-4 text-right font-bold text-slate-800">
-                            ₹{row.runningBalance.toLocaleString()}
+                            ₹{Number(row.runningBalance || 0).toLocaleString()}
                           </td>
                         </tr>
                       ))}

@@ -152,13 +152,19 @@ export const getCustomerHistory = async (req, res, next) => {
     let overallPaid = 0;
 
     for (const b of allBillsAsc) {
-      const amt = (b.totalAmount || 0) + (b.passAmount || 0);
+      const amt = Number(b.totalAmount || 0) + Number(b.passAmount || 0);
+      const allocated = Number(b.allocatedAmount || 0);
       const t = new Date(b.date).getTime();
       overallBilled += amt;
       if (startDate && t < startBound) billsBeforeAmount += amt;
       if (t <= endBound) billsUpToEndAmount += amt;
       if (t >= startBound && t <= endBound) {
-        bills.push(b);
+        bills.push({
+          ...b,
+          id: String(b._id),
+          paidAmount: allocated,
+          pendingAmount: Math.max(0, amt - allocated)
+        });
         totalBillsAmount += amt;
         totalBillsCount++;
         if (!lastBillDate || t > new Date(lastBillDate).getTime()) {
