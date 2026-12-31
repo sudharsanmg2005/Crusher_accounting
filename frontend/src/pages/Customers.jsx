@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import api from '../api';
 import { useAuth } from '../AuthContext';
 import { useConfirm } from '../components/ConfirmDialog';
@@ -45,6 +45,8 @@ const Customers = () => {
   // Submission locking states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaymentSubmitting, setIsPaymentSubmitting] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const historyRequestIdRef = useRef(0);
 
   // Search keyboard navigation state
   const [searchHighlightedIndex, setSearchHighlightedIndex] = useState(-1);
@@ -222,15 +224,23 @@ const Customers = () => {
   };
 
   const fetchCustomerHistory = async (customer) => {
+    const requestId = ++historyRequestIdRef.current;
+    setHistoryLoading(true);
     try {
       const params = new URLSearchParams();
       if (dateRange.startDate) params.set('startDate', dateRange.startDate);
       if (dateRange.endDate) params.set('endDate', dateRange.endDate);
       const { data } = await api.get(`/customers/${customer._id}/history?${params.toString()}`);
+      if (requestId !== historyRequestIdRef.current) return;
       setCustomerDetails(data);
     } catch (error) {
+      if (requestId !== historyRequestIdRef.current) return;
       console.error('Error fetching customer history', error);
       alert('Error fetching customer history');
+    } finally {
+      if (requestId === historyRequestIdRef.current) {
+        setHistoryLoading(false);
+      }
     }
   };
 
@@ -281,7 +291,7 @@ const Customers = () => {
       setPaymentNote('');
     } catch (error) {
       console.error('Error processing payment', error);
-      alert('Error processing payment: ' + (error.response?.data?.message || 'Unknown error'));
+      alert('Error processing payment: ' + (error.response?.data?.message || error.message || 'Unknown error'));
     } finally {
       setIsPaymentSubmitting(false);
     }
@@ -321,37 +331,78 @@ const Customers = () => {
       doc.text(str, (pageWidth - w) / 2, xY);
     };
 
+    const toLocalYMD = (value) => {
+      if (!value) return '';
+      const d = new Date(value);
+      if (Number.isNaN(d.getTime())) return '';
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    };
+
+    const formatYMD = (ymd) => {
+      if (!ymd || typeof ymd !== 'string') return '';
+      const parts = ymd.split('-');
+      if (parts.length !== 3) return ymd;
+      return `${parts[2]}-${parts[1]}-${parts[0]}`;
+    };
+
+    const isInSelectedRange = (value) => {
+      if (!dateRange.startDate && !dateRange.endDate) return true;
+      const ymd = toLocalYMD(value);
+      if (!ymd) return false;
+      if (dateRange.startDate && ymd < dateRange.startDate) return false;
+      if (dateRange.endDate && ymd > dateRange.endDate) return false;
+      return true;
+    };
+
     const headerName = `${customerDetails.customer.name} Customer Statement`;
     centerText(headerName, 19, 11, 'bold');
 
+    const periodPrefix = reportType === 'weekly'
+      ? 'This Week'
+      : reportType === 'monthly'
+        ? 'This Month'
+        : 'Custom Range';
     const rangeLabel = dateRange.startDate && dateRange.endDate
-      ? `${formatDateTime(dateRange.startDate).date} to ${formatDateTime(dateRange.endDate).date}`
+      ? `${periodPrefix}: ${formatYMD(dateRange.startDate)} to ${formatYMD(dateRange.endDate)}`
       : 'All Time';
     centerText(rangeLabel, 26, 9);
 
     doc.setDrawColor(200, 200, 200);
     doc.line(14, 29, pageWidth - 14, 29);
 
-    const selectedBilled = customerDetails.summary?.totalBillsAmount || 0;
-    const selectedPaid = customerDetails.summary?.totalPaidAmount || 0;
-    const selectedOutstanding = customerDetails.summary?.totalOutstandingAmount || 0;
+    const sortedBills = [...(customerDetails.bills || [])]
+      .filter((r) => isInSelectedRange(r.date))
+      .sort((a, b) => new Date(a.date) - new Date(b.date));
 
-    const previousOutstanding = customerDetails.summary?.previousOutstanding || 0;
+    const filteredPayments = [...(customerDetails.payments || [])]
+      .filter((p) => isInSelectedRange(p.paymentDate || p.date))
+      .sort((a, b) => new Date(a.paymentDate || a.date) - new Date(b.paymentDate || b.date));
+
+    const selectedBilled = sortedBills.reduce(
+      (sum, r) => sum + Number(r.totalAmount || 0) + Number(r.passAmount || 0),
+      0
+    );
+    const selectedPaid = filteredPayments.reduce(
+      (sum, p) => sum + Number(p.amount || 0),
+      0
+    );
+    const previousOutstanding = Number(customerDetails.summary?.previousOutstanding || 0);
 
     const yStartTable = 36;
     const head = [['S.NO', 'DATE', 'VEHICLE NO', 'MATERIAL', 'PRICE (Rs.)', 'QUANTITY', 'TOTAL (Rs.)', 'PASS AMT (Rs.)', 'GRAND TOTAL (Rs.)']];
-    const sortedBills = [...(customerDetails.bills || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const body = sortedBills.map((r, idx) => [
-      idx + 1,
-      formatDateTime(r.date).date,
-      r.vehicleNumber || '—',
-      r.materialNameSnapshot || '—',
-      r.pricePerUnit.toLocaleString(),
-      `${Number(r.quantity || 0).toFixed(2)} ${r.quantityUnit || 'ton'}${r.quantity !== 1 ? 's' : ''}`,
-      r.totalAmount.toLocaleString(),
-      (r.passAmount || 0).toLocaleString(),
-      (r.totalAmount + (r.passAmount || 0)).toLocaleString()
-    ]);
+    const body = sortedBills.length > 0
+      ? sortedBills.map((r, idx) => [
+          idx + 1,
+          formatDateTime(r.date).date,
+          r.vehicleNumber || '—',
+          r.materialNameSnapshot || '—',
+          Number(r.pricePerUnit || 0).toLocaleString(),
+          `${Number(r.quantity || 0).toFixed(2)} ${r.quantityUnit || 'ton'}${r.quantity !== 1 ? 's' : ''}`,
+          Number(r.totalAmount || 0).toLocaleString(),
+          Number(r.passAmount || 0).toLocaleString(),
+          (Number(r.totalAmount || 0) + Number(r.passAmount || 0)).toLocaleString()
+        ])
+      : [['—', '—', '—', 'No bills in selected period', '—', '—', '0', '0', '0']];
 
     autoTable(doc, {
       head,
@@ -409,8 +460,8 @@ const Customers = () => {
 
     y = doc.lastAutoTable.finalY + 8;
 
-    // Render payment history table
-    if (customerDetails.payments && customerDetails.payments.length > 0) {
+    // Render payment history table (filtered strictly to selected period)
+    if (filteredPayments.length > 0) {
       y = (doc.lastAutoTable?.finalY || y) + 12;
       if (y > pageHeight - 65) {
         doc.addPage();
@@ -422,7 +473,7 @@ const Customers = () => {
       doc.text('PAYMENT HISTORY:', 14, y - 4);
 
       const payHead = [['S.NO', 'DATE', 'PAYMENT NUMBER', 'AMOUNT PAID (Rs.)', 'RECEIVED BY', 'NOTES']];
-      const payBody = customerDetails.payments.map((p, idx) => [
+      const payBody = filteredPayments.map((p, idx) => [
         idx + 1,
         formatDateTime(p.paymentDate || p.date).date,
         p.paymentNumber || '—',
@@ -775,12 +826,13 @@ const Customers = () => {
               <div className="flex items-center space-x-3">
                 <button
                   onClick={downloadPdf}
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition shadow-md flex items-center"
+                  disabled={historyLoading}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-md flex items-center"
                 >
                   <svg className="h-4 w-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                   </svg>
-                  Download PDF
+                  {historyLoading ? 'Loading...' : 'Download PDF'}
                 </button>
                 {canWrite && (
                   <button 

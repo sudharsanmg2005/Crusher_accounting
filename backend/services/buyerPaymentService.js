@@ -94,32 +94,54 @@ export const recordBuyerPayment = async ({ buyerId, amount, date, notes, paidBy 
   }, `buyer:${buyerId}`);
 };
 
+const serializeBuyerAllocations = (allocations = []) =>
+  JSON.stringify(
+    allocations.map((a) => ({
+      loadId: String(a.loadId),
+      allocatedAmount: Number(a.allocatedAmount || 0)
+    }))
+  );
+
 export const recalculateBuyerBalances = async (buyerId, providedSession = null) => {
   const runRecalc = async (session) => {
     const loads = await Load.find({ buyer: buyerId, isDeleted: false })
       .sort({ date: 1, createdAt: 1 })
-      .session(session);
+      .select('_id date createdAt totalAmount price quantity allocatedAmount')
+      .session(session)
+      .lean();
 
     const payments = await BuyerPayment.find({ buyerId })
       .sort({ paymentDate: 1, createdAt: 1 })
-      .session(session);
+      .select('_id paymentDate createdAt amount allocationDetails outstandingBalanceAfterPayment')
+      .session(session)
+      .lean();
 
+    const originalLoadAllocated = new Map();
     for (const load of loads) {
+      originalLoadAllocated.set(String(load._id), Number(load.allocatedAmount || 0));
       load.allocatedAmount = 0;
     }
 
+    const originalPaymentState = new Map();
     for (const payment of payments) {
-      let remaining = payment.amount;
+      originalPaymentState.set(String(payment._id), {
+        allocSig: serializeBuyerAllocations(payment.allocationDetails),
+        outstanding: Number(payment.outstandingBalanceAfterPayment || 0)
+      });
+    }
+
+    for (const payment of payments) {
+      let remaining = Number(payment.amount || 0);
       const newAllocations = [];
 
       for (const load of loads) {
         if (remaining <= 0) break;
 
-        const pending = (load.totalAmount ?? roundToNearestTen(load.price * load.quantity)) - (load.allocatedAmount || 0);
+        const pending = (load.totalAmount ?? roundToNearestTen(load.price * load.quantity)) - Number(load.allocatedAmount || 0);
 
         if (pending > 0) {
           const allocate = Math.min(remaining, pending);
-          load.allocatedAmount = (load.allocatedAmount || 0) + allocate;
+          load.allocatedAmount = Number(load.allocatedAmount || 0) + allocate;
 
           newAllocations.push({
             loadId: load._id,
@@ -151,7 +173,7 @@ export const recalculateBuyerBalances = async (buyerId, providedSession = null) 
         type: 'payment',
         date: payment.paymentDate,
         createdAt: payment.createdAt,
-        amount: payment.amount,
+        amount: Number(payment.amount || 0),
         doc: payment
       });
     }
@@ -174,12 +196,43 @@ export const recalculateBuyerBalances = async (buyerId, providedSession = null) 
       }
     }
 
+    const loadBulkOps = [];
     for (const load of loads) {
-      await load.save({ session });
+      const prev = originalLoadAllocated.get(String(load._id));
+      if (prev !== load.allocatedAmount) {
+        loadBulkOps.push({
+          updateOne: {
+            filter: { _id: load._id },
+            update: { $set: { allocatedAmount: load.allocatedAmount } }
+          }
+        });
+      }
     }
 
+    const paymentBulkOps = [];
     for (const payment of payments) {
-      await payment.save({ session });
+      const prev = originalPaymentState.get(String(payment._id));
+      const newAllocSig = serializeBuyerAllocations(payment.allocationDetails);
+      if (prev.allocSig !== newAllocSig || prev.outstanding !== payment.outstandingBalanceAfterPayment) {
+        paymentBulkOps.push({
+          updateOne: {
+            filter: { _id: payment._id },
+            update: {
+              $set: {
+                allocationDetails: payment.allocationDetails,
+                outstandingBalanceAfterPayment: payment.outstandingBalanceAfterPayment
+              }
+            }
+          }
+        });
+      }
+    }
+
+    if (loadBulkOps.length > 0) {
+      await Load.bulkWrite(loadBulkOps, { session });
+    }
+    if (paymentBulkOps.length > 0) {
+      await BuyerPayment.bulkWrite(paymentBulkOps, { session });
     }
   };
 

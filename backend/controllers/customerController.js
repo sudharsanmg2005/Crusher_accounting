@@ -128,104 +128,68 @@ export const getCustomerHistory = async (req, res, next) => {
     }
 
     const { startDate, endDate } = req.query;
-    const billFilter = { customer: customerId, isDeleted: false };
-    const paymentFilter = { customerId };
+    const startBound = startDate ? new Date(`${startDate}T00:00:00+05:30`).getTime() : -Infinity;
+    const endBound = endDate ? new Date(`${endDate}T23:59:59.999+05:30`).getTime() : Infinity;
 
-    if (startDate || endDate) {
-      billFilter.date = {};
-      paymentFilter.paymentDate = {};
-      if (startDate) {
-        const start = new Date(`${startDate}T00:00:00+05:30`);
-        billFilter.date.$gte = start;
-        paymentFilter.paymentDate.$gte = start;
-      }
-      if (endDate) {
-        const end = new Date(`${endDate}T23:59:59.999+05:30`);
-        billFilter.date.$lte = end;
-        paymentFilter.paymentDate.$lte = end;
-      }
-    }
+    // Fetch all active bills and payments once as lean objects
+    const [allBillsAsc, allPaymentsAsc] = await Promise.all([
+      Bill.find({ customer: customerId, isDeleted: false }).sort({ date: 1, createdAt: 1 }).lean(),
+      Payment.find({ customerId }).sort({ paymentDate: 1, createdAt: 1 }).lean()
+    ]);
 
-    // 1. Fetch bills and payments matching filter
-    const bills = await Bill.find(billFilter).sort({ date: -1 });
-    const payments = await Payment.find(paymentFilter).sort({ paymentDate: -1 });
-
-    // 2. Compute stats (within the selected range) in JavaScript
+    const bills = [];
+    const payments = [];
     let totalBillsAmount = 0;
     let totalBillsCount = 0;
     let lastBillDate = null;
-    for (const b of bills) {
-      totalBillsAmount += (b.totalAmount || 0) + (b.passAmount || 0);
-      totalBillsCount++;
-      if (!lastBillDate || new Date(b.date) > new Date(lastBillDate)) {
-        lastBillDate = b.date;
-      }
-    }
-
     let totalPaymentsAmount = 0;
     let lastPaymentDate = null;
-    for (const p of payments) {
-      totalPaymentsAmount += p.amount || 0;
-      if (!lastPaymentDate || new Date(p.paymentDate) > new Date(lastPaymentDate)) {
-        lastPaymentDate = p.paymentDate;
-      }
-    }
-
-    // Previous outstanding (balance before startDate)
-    let previousOutstanding = 0;
-    if (startDate) {
-      const start = new Date(`${startDate}T00:00:00+05:30`);
-
-      const billsBefore = await Bill.find({
-        customer: customerId,
-        isDeleted: false,
-        date: { $lt: start }
-      });
-      const billsBeforeAmount = billsBefore.reduce((sum, b) => sum + (b.totalAmount || 0) + (b.passAmount || 0), 0);
-
-      const paymentsBefore = await Payment.find({
-        customerId,
-        paymentDate: { $lt: start }
-      });
-      const paymentsBeforeAmount = paymentsBefore.reduce((sum, p) => sum + (p.amount || 0), 0);
-
-      previousOutstanding = billsBeforeAmount - paymentsBeforeAmount;
-    }
-
-    // Overall outstanding (cumulative of all time, ignoring date filter)
-    const allBillsForOutstanding = await Bill.find({ customer: customerId, isDeleted: false });
-    const allPaymentsForOutstanding = await Payment.find({ customerId });
-
+    let billsBeforeAmount = 0;
+    let paymentsBeforeAmount = 0;
+    let billsUpToEndAmount = 0;
+    let paymentsUpToEndAmount = 0;
     let overallBilled = 0;
-    for (const b of allBillsForOutstanding) {
-      overallBilled += (b.totalAmount || 0) + (b.passAmount || 0);
-    }
-
     let overallPaid = 0;
-    for (const p of allPaymentsForOutstanding) {
-      overallPaid += (p.amount || 0);
-    }
 
-    let totalOutstandingAmount = 0;
-    if (startDate || endDate) {
-      let billsEndFilter = { customer: customerId, isDeleted: false };
-      let paymentsEndFilter = { customerId };
-      if (endDate) {
-        const end = new Date(`${endDate}T23:59:59.999+05:30`);
-        billsEndFilter.date = { $lte: end };
-        paymentsEndFilter.paymentDate = { $lte: end };
+    for (const b of allBillsAsc) {
+      const amt = (b.totalAmount || 0) + (b.passAmount || 0);
+      const t = new Date(b.date).getTime();
+      overallBilled += amt;
+      if (startDate && t < startBound) billsBeforeAmount += amt;
+      if (t <= endBound) billsUpToEndAmount += amt;
+      if (t >= startBound && t <= endBound) {
+        bills.push(b);
+        totalBillsAmount += amt;
+        totalBillsCount++;
+        if (!lastBillDate || t > new Date(lastBillDate).getTime()) {
+          lastBillDate = b.date;
+        }
       }
-      
-      const billsUpToEnd = await Bill.find(billsEndFilter);
-      const paymentsUpToEnd = await Payment.find(paymentsEndFilter);
-
-      const billsUpToEndAmount = billsUpToEnd.reduce((sum, b) => sum + (b.totalAmount || 0) + (b.passAmount || 0), 0);
-      const paymentsUpToEndAmount = paymentsUpToEnd.reduce((sum, p) => sum + (p.amount || 0), 0);
-
-      totalOutstandingAmount = Math.max(0, billsUpToEndAmount - paymentsUpToEndAmount);
-    } else {
-      totalOutstandingAmount = Math.max(0, overallBilled - overallPaid);
     }
+
+    for (const p of allPaymentsAsc) {
+      const amt = p.amount || 0;
+      const t = new Date(p.paymentDate).getTime();
+      overallPaid += amt;
+      if (startDate && t < startBound) paymentsBeforeAmount += amt;
+      if (t <= endBound) paymentsUpToEndAmount += amt;
+      if (t >= startBound && t <= endBound) {
+        payments.push(p);
+        totalPaymentsAmount += amt;
+        if (!lastPaymentDate || t > new Date(lastPaymentDate).getTime()) {
+          lastPaymentDate = p.paymentDate;
+        }
+      }
+    }
+
+    // Match previous descending display order
+    bills.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    payments.sort((a, b) => new Date(b.paymentDate).getTime() - new Date(a.paymentDate).getTime());
+
+    const previousOutstanding = startDate ? billsBeforeAmount - paymentsBeforeAmount : 0;
+    const totalOutstandingAmount = startDate || endDate
+      ? Math.max(0, billsUpToEndAmount - paymentsUpToEndAmount)
+      : Math.max(0, overallBilled - overallPaid);
 
     const summary = {
       totalBillsAmount,
@@ -241,28 +205,25 @@ export const getCustomerHistory = async (req, res, next) => {
       advanceCredit: Math.max(0, overallPaid - overallBilled)
     };
 
-    // 3. Generate running ledger (always computed cumulatively)
-    const allBillsForLedger = await Bill.find({ customer: customerId, isDeleted: false }).sort({ date: 1, createdAt: 1 });
-    const allPaymentsForLedger = await Payment.find({ customerId }).sort({ paymentDate: 1, createdAt: 1 });
-
+    // Generate running ledger (always computed cumulatively)
     const ledgerEntries = [];
-    for (const b of allBillsForLedger) {
+    for (const b of allBillsAsc) {
       ledgerEntries.push({
         date: b.date,
         type: 'Bill Created',
         reference: '—',
-        debit: b.totalAmount + (b.passAmount || 0),
+        debit: (b.totalAmount || 0) + (b.passAmount || 0),
         credit: 0,
         createdAt: b.createdAt
       });
     }
-    for (const p of allPaymentsForLedger) {
+    for (const p of allPaymentsAsc) {
       ledgerEntries.push({
         date: p.paymentDate,
         type: 'Payment Received',
         reference: p.paymentNumber,
         debit: 0,
-        credit: p.amount,
+        credit: p.amount || 0,
         createdAt: p.createdAt
       });
     }
@@ -290,11 +251,9 @@ export const getCustomerHistory = async (req, res, next) => {
 
     // Filter ledger if date filters are active
     if (startDate || endDate) {
-      const start = startDate ? new Date(`${startDate}T00:00:00+05:30`).getTime() : 0;
-      const end = endDate ? new Date(`${endDate}T23:59:59.999+05:30`).getTime() : Infinity;
       ledger = ledger.filter((item) => {
         const time = new Date(item.date).getTime();
-        return time >= start && time <= end;
+        return time >= startBound && time <= endBound;
       });
     }
 

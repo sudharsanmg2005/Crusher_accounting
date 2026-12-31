@@ -7,14 +7,15 @@ import { withEntityLock } from '../utils/transactionLock.js';
 /**
  * Generate a unique sequential payment number like PAY-00001
  */
-export const generatePaymentNumber = async () => {
-  const lastPayment = await Payment.findOne({ paymentNumber: /^PAY-\d+$/ })
-    .sort({ paymentNumber: -1 });
+export const generatePaymentNumber = async (session = null) => {
+  const query = Payment.findOne({ paymentNumber: /^PAY-\d+$/ }).sort({ paymentNumber: -1 }).lean();
+  if (session) query.session(session);
+  const lastPayment = await query;
   let nextNum = 1;
   if (lastPayment && lastPayment.paymentNumber) {
     const match = lastPayment.paymentNumber.match(/^PAY-(\d+)$/);
     if (match) {
-      nextNum = parseInt(match[1]) + 1;
+      nextNum = parseInt(match[1], 10) + 1;
     }
   }
   return `PAY-${String(nextNum).padStart(5, '0')}`;
@@ -81,7 +82,7 @@ export const recordPayment = async ({ customerId, amount, date, notes, receivedB
       throw new Error('Customer not found');
     }
 
-    const paymentNumber = await generatePaymentNumber();
+    const paymentNumber = await generatePaymentNumber(session);
 
     // 2. Create the payment record initially (always stamped with today's date)
     const [payment] = await Payment.create(
@@ -114,32 +115,54 @@ export const recordPayment = async ({ customerId, amount, date, notes, receivedB
  * Resets allocated amounts on all bills of a customer and re-allocates all customer payments
  * in FIFO order. Preserves payment history and ledger history while updating allocations.
  */
+const serializeAllocations = (allocations = []) =>
+  JSON.stringify(
+    allocations.map((a) => ({
+      billId: String(a.billId),
+      billNumber: a.billNumber || '',
+      allocatedAmount: Number(a.allocatedAmount || 0)
+    }))
+  );
+
 export const recalculateCustomerBalances = async (customerId, providedSession = null) => {
   const runRecalc = async (session) => {
-    // Fetch all active bills and all payments
+    // Fetch all active bills and all payments as lean objects for speed
     const bills = await Bill.find({ customer: customerId, isDeleted: false })
       .sort({ date: 1, createdAt: 1 })
-      .session(session);
+      .select('_id date createdAt billNumber totalAmount passAmount allocatedAmount')
+      .session(session)
+      .lean();
 
     const payments = await Payment.find({ customerId })
       .sort({ paymentDate: 1, createdAt: 1 })
-      .session(session);
+      .select('_id paymentDate createdAt amount allocationDetails outstandingBalanceAfterPayment')
+      .session(session)
+      .lean();
 
-    // Reset allocatedAmount on all bills
+    const originalBillAllocated = new Map();
     for (const bill of bills) {
+      originalBillAllocated.set(String(bill._id), Number(bill.allocatedAmount || 0));
       bill.allocatedAmount = 0;
+    }
+
+    const originalPaymentState = new Map();
+    for (const payment of payments) {
+      originalPaymentState.set(String(payment._id), {
+        allocSig: serializeAllocations(payment.allocationDetails),
+        outstanding: Number(payment.outstandingBalanceAfterPayment || 0)
+      });
     }
 
     // Process payments one by one in FIFO order to re-allocate
     for (const payment of payments) {
-      let remaining = payment.amount;
+      let remaining = Number(payment.amount || 0);
       const newAllocations = [];
 
       for (const bill of bills) {
         if (remaining <= 0) break;
 
-        const grandTotal = bill.totalAmount + (bill.passAmount || 0);
-        const allocated = bill.allocatedAmount || 0;
+        const grandTotal = Number(bill.totalAmount || 0) + Number(bill.passAmount || 0);
+        const allocated = Number(bill.allocatedAmount || 0);
         const pending = grandTotal - allocated;
 
         if (pending > 0) {
@@ -169,7 +192,7 @@ export const recalculateCustomerBalances = async (customerId, providedSession = 
         type: 'bill',
         date: bill.date,
         createdAt: bill.createdAt,
-        amount: bill.totalAmount + (bill.passAmount || 0)
+        amount: Number(bill.totalAmount || 0) + Number(bill.passAmount || 0)
       });
     }
 
@@ -178,7 +201,7 @@ export const recalculateCustomerBalances = async (customerId, providedSession = 
         type: 'payment',
         date: payment.paymentDate,
         createdAt: payment.createdAt,
-        amount: payment.amount,
+        amount: Number(payment.amount || 0),
         ref: payment
       });
     }
@@ -201,14 +224,44 @@ export const recalculateCustomerBalances = async (customerId, providedSession = 
       }
     }
 
-    // Save all updated bills
+    // Write ONLY changed bills and payments using bulkWrite (single round-trip per collection)
+    const billBulkOps = [];
     for (const bill of bills) {
-      await bill.save({ session });
+      const prev = originalBillAllocated.get(String(bill._id));
+      if (prev !== bill.allocatedAmount) {
+        billBulkOps.push({
+          updateOne: {
+            filter: { _id: bill._id },
+            update: { $set: { allocatedAmount: bill.allocatedAmount } }
+          }
+        });
+      }
     }
 
-    // Save all updated payments
+    const paymentBulkOps = [];
     for (const payment of payments) {
-      await payment.save({ session });
+      const prev = originalPaymentState.get(String(payment._id));
+      const newAllocSig = serializeAllocations(payment.allocationDetails);
+      if (prev.allocSig !== newAllocSig || prev.outstanding !== payment.outstandingBalanceAfterPayment) {
+        paymentBulkOps.push({
+          updateOne: {
+            filter: { _id: payment._id },
+            update: {
+              $set: {
+                allocationDetails: payment.allocationDetails,
+                outstandingBalanceAfterPayment: payment.outstandingBalanceAfterPayment
+              }
+            }
+          }
+        });
+      }
+    }
+
+    if (billBulkOps.length > 0) {
+      await Bill.bulkWrite(billBulkOps, { session });
+    }
+    if (paymentBulkOps.length > 0) {
+      await Payment.bulkWrite(paymentBulkOps, { session });
     }
   };
 
